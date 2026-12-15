@@ -69,7 +69,7 @@ class ScreenCaptureService : Service() {
                     intent.getParcelableExtra(EXTRA_DATA)
                 }
 
-                if (resultCode == RESULT_OK && data != null) {
+                if (resultCode == android.app.Activity.RESULT_OK && data != null) {
                     startForegroundServiceNotification()
                     startCapture(resultCode, data)
                 } else {
