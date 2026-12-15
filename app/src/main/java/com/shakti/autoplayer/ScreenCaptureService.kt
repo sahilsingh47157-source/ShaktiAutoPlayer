@@ -294,21 +294,35 @@ class ScreenCaptureService : Service() {
                     "ALIGNED=${result.aligned}, " +
                     "LEFT=${result.leftBoundary}, " +
                     "RIGHT=${result.rightBoundary}, " +
-                    "CENTER_X=${result.tapX}, " +
-                    "CENTER_Y=${result.tapY}"
+                    "MOVING_CENTER=${result.movingCenter}, " +
+                    "TAP_X=${result.tapX}, " +
+                    "TAP_Y=${result.tapY}"
                 )
+
+                if (result.aligned && !isPaused && !isStopping) {
+
+                    if (AutoTapService.instance != null) {
+
+                        AutoTapService.tapOnce(
+                            result.tapX,
+                            result.tapY
+                        )
+
+                        Log.d(TAG, "AUTO TAP REQUESTED")
+
+                    } else {
+
+                        Log.w(
+                            TAG,
+                            "Accessibility service is not connected"
+                        )
+                    }
+                }
 
             } else {
 
-                Log.d(
-                    TAG,
-                    "Waiting for target object"
-                )
+                Log.d(TAG, "Waiting for moving bar")
             }
-
-            // Auto Tap abhi disabled hai.
-            // Detector ko game par verify karne ke baad hi
-            // automatic tapping enable karna chahiye.
 
         } catch (e: Exception) {
 
