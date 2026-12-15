@@ -1,3 +1,4 @@
+
 package com.shakti.autoplayer
 
 import android.accessibilityservice.AccessibilityService
@@ -24,10 +25,8 @@ class AutoTapService : AccessibilityService() {
         instance = this
     }
 
-    override fun onAccessibilityEvent(
-        event: AccessibilityEvent?
-    ) {
-        // Screen events handled separately.
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        // Screen detection is handled by ScreenCaptureService.
     }
 
     override fun onInterrupt() {
@@ -36,9 +35,7 @@ class AutoTapService : AccessibilityService() {
 
     fun performTap(x: Float, y: Float) {
 
-        if (!tapInProgress.compareAndSet(false, true)) {
-            return
-        }
+        if (!tapInProgress.compareAndSet(false, true)) return
 
         val path = Path().apply {
             moveTo(x, y)
