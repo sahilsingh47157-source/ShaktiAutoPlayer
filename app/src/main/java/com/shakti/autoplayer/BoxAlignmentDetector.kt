@@ -1,8 +1,8 @@
 package com.shakti.autoplayer
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
-import kotlin.math.abs
 
 object BoxAlignmentDetector {
 
@@ -16,32 +16,32 @@ object BoxAlignmentDetector {
         val movingCenter: Float
     )
 
-    fun detect(bitmap: Bitmap): DetectionResult {
-
-        val prefs = AppContext.instance
-            ?.getSharedPreferences("shakti_settings", 0)
+    fun detect(
+        bitmap: Bitmap,
+        context: Context
+    ): DetectionResult {
 
         val width = bitmap.width
         val height = bitmap.height
 
-        val leftSaved = prefs?.getFloat("left_line", width * 0.35f)
-            ?: width * 0.35f
+        val prefs = context.getSharedPreferences(
+            "shakti_settings",
+            Context.MODE_PRIVATE
+        )
 
-        val rightSaved = prefs?.getFloat("right_line", width * 0.65f)
-            ?: width * 0.65f
+        val leftSaved = prefs.getFloat("left_line", 0.35f)
+        val rightSaved = prefs.getFloat("right_line", 0.65f)
 
-        val scaleX = width / AppContext.screenWidth.toFloat()
+        val left = (minOf(leftSaved, rightSaved) * width).toInt()
+        val right = (maxOf(leftSaved, rightSaved) * width).toInt()
 
-        val left = (minOf(leftSaved, rightSaved) * scaleX).toInt()
-        val right = (maxOf(leftSaved, rightSaved) * scaleX).toInt()
-
-        if (right <= left || right - left < 10) {
+        if (right - left < 10) {
             return notDetected(left, right)
         }
 
         val centerX = (left + right) / 2
+        val scanRadius = 12
 
-        val scanRadius = 8
         val startY = (height * 0.12f).toInt()
         val endY = (height * 0.90f).toInt()
 
@@ -49,12 +49,12 @@ object BoxAlignmentDetector {
         var bestScore = 0
 
         for (y in startY until endY step 2) {
-
             var score = 0
 
-            for (x in (centerX - scanRadius).coerceAtLeast(0)..
-                (centerX + scanRadius).coerceAtMost(width - 1)) {
+            val fromX = (centerX - scanRadius).coerceAtLeast(0)
+            val toX = (centerX + scanRadius).coerceAtMost(width - 1)
 
+            for (x in fromX..toX) {
                 val pixel = bitmap.getPixel(x, y)
 
                 val r = Color.red(pixel)
@@ -64,11 +64,9 @@ object BoxAlignmentDetector {
                 val maxColor = maxOf(r, g, b)
                 val minColor = minOf(r, g, b)
 
-                val colorful =
-                    maxColor > 150 &&
-                    maxColor - minColor > 65
-
-                if (colorful) score++
+                if (maxColor > 150 && maxColor - minColor > 65) {
+                    score++
+                }
             }
 
             if (score > bestScore) {
