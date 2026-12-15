@@ -18,109 +18,90 @@ object BoxAlignmentDetector {
 
     fun detect(bitmap: Bitmap): DetectionResult {
 
+        val prefs = AppContext.instance
+            ?.getSharedPreferences("shakti_settings", 0)
+
         val width = bitmap.width
         val height = bitmap.height
 
-        val startX = (width * 0.10f).toInt()
-        val endX = (width * 0.95f).toInt()
-        val startY = (height * 0.60f).toInt()
-        val endY = (height * 0.95f).toInt()
+        val leftSaved = prefs?.getFloat("left_line", width * 0.35f)
+            ?: width * 0.35f
 
-        // Find vertical dotted boundaries.
-        val candidates = mutableListOf<Int>()
+        val rightSaved = prefs?.getFloat("right_line", width * 0.65f)
+            ?: width * 0.65f
 
-        for (x in startX until endX) {
+        val scaleX = width / AppContext.screenWidth.toFloat()
 
-            var blackCount = 0
+        val left = (minOf(leftSaved, rightSaved) * scaleX).toInt()
+        val right = (maxOf(leftSaved, rightSaved) * scaleX).toInt()
 
-            for (y in startY until endY step 4) {
+        if (right <= left || right - left < 10) {
+            return notDetected(left, right)
+        }
+
+        val centerX = (left + right) / 2
+
+        val scanRadius = 8
+        val startY = (height * 0.12f).toInt()
+        val endY = (height * 0.90f).toInt()
+
+        var bestY = -1
+        var bestScore = 0
+
+        for (y in startY until endY step 2) {
+
+            var score = 0
+
+            for (x in (centerX - scanRadius).coerceAtLeast(0)..
+                (centerX + scanRadius).coerceAtMost(width - 1)) {
+
                 val pixel = bitmap.getPixel(x, y)
 
                 val r = Color.red(pixel)
                 val g = Color.green(pixel)
                 val b = Color.blue(pixel)
 
-                if (r < 55 && g < 55 && b < 55) {
-                    blackCount++
-                }
+                val maxColor = maxOf(r, g, b)
+                val minColor = minOf(r, g, b)
+
+                val colorful =
+                    maxColor > 150 &&
+                    maxColor - minColor > 65
+
+                if (colorful) score++
             }
 
-            if (blackCount in 3..25) {
-                candidates.add(x)
-            }
-        }
-
-        if (candidates.size < 2) {
-            return notDetected()
-        }
-
-        // Choose the widest pair of candidate boundaries.
-        val left = candidates.first()
-        val right = candidates.last()
-
-        if (right - left < width * 0.10f) {
-            return notDetected()
-        }
-
-        // Find the colored moving bar.
-        val targetY = (height * 0.78f).toInt()
-
-        var minX = -1
-        var maxX = -1
-        var sumX = 0L
-        var count = 0
-
-        for (x in startX until endX) {
-
-            val pixel = bitmap.getPixel(x, targetY)
-
-            val r = Color.red(pixel)
-            val g = Color.green(pixel)
-            val b = Color.blue(pixel)
-
-            val maxColor = maxOf(r, g, b)
-            val minColor = minOf(r, g, b)
-
-            val colored =
-                maxColor > 120 &&
-                maxColor - minColor > 40
-
-            if (colored) {
-                if (minX == -1) minX = x
-                maxX = x
-                sumX += x
-                count++
+            if (score > bestScore) {
+                bestScore = score
+                bestY = y
             }
         }
 
-        if (count < 5 || minX == -1 || maxX == -1) {
-            return notDetected()
+        if (bestScore < 4 || bestY < 0) {
+            return notDetected(left, right)
         }
-
-        val center = sumX.toFloat() / count
-
-        val aligned =
-            minX >= left &&
-            maxX <= right
 
         return DetectionResult(
             detected = true,
-            aligned = aligned,
-            tapX = center,
-            tapY = targetY.toFloat(),
+            aligned = true,
+            tapX = centerX.toFloat(),
+            tapY = bestY.toFloat(),
             leftBoundary = left,
             rightBoundary = right,
-            movingCenter = center
+            movingCenter = centerX.toFloat()
         )
     }
 
-    private fun notDetected() = DetectionResult(
+    private fun notDetected(
+        left: Int,
+        right: Int
+    ) = DetectionResult(
         detected = false,
         aligned = false,
         tapX = 0f,
         tapY = 0f,
-        leftBoundary = -1,
-        rightBoundary = -1,
+        leftBoundary = left,
+        rightBoundary = right,
         movingCenter = 0f
     )
 }
