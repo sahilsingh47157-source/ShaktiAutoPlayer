@@ -6,122 +6,118 @@ import kotlin.math.abs
 
 object BoxAlignmentDetector {
 
+    data class Box(
+        val left: Int,
+        val right: Int,
+        val top: Int,
+        val bottom: Int
+    ) {
+        val centerX: Float
+            get() = (left + right) / 2f
+
+        val width: Int
+            get() = right - left + 1
+    }
+
     data class DetectionResult(
-        val boxCenterX: Float,
-        val targetCenterX: Float,
+        val movingBox: Box?,
+        val fixedBox: Box?,
         val difference: Float,
         val aligned: Boolean,
         val detected: Boolean
     )
-
-    // Target boundaries based on the supplied game screenshot.
-    private const val TARGET_LEFT_RATIO = 0.244f
-    private const val TARGET_RIGHT_RATIO = 0.754f
-
-    // Moving box scan area.
-    private const val SCAN_Y_RATIO = 0.768f
-
-    // Alignment tolerance.
-    private const val TOLERANCE_RATIO = 0.012f
 
     fun detect(bitmap: Bitmap): DetectionResult {
 
         val width = bitmap.width
         val height = bitmap.height
 
-        val targetLeft =
-            width * TARGET_LEFT_RATIO
+        val leftLimit = (width * 0.20f).toInt()
+        val rightLimit = (width * 0.80f).toInt()
 
-        val targetRight =
-            width * TARGET_RIGHT_RATIO
+        val startY = (height * 0.70f).toInt()
+        val endY = (height * 0.90f).toInt()
 
-        val targetCenter =
-            (targetLeft + targetRight) / 2f
+        val rows = mutableListOf<Box>()
 
-        val scanY =
-            (height * SCAN_Y_RATIO).toInt()
-                .coerceIn(0, height - 1)
+        for (y in startY until endY) {
 
-        var startX = -1
-        var endX = -1
-        var longestStart = -1
-        var longestEnd = -1
+            var left = -1
+            var right = -1
 
-        var longestWidth = 0
+            for (x in leftLimit until rightLimit) {
 
-        for (x in 0 until width) {
+                val pixel = bitmap.getPixel(x, y)
 
-            val pixel = bitmap.getPixel(x, scanY)
+                val hsv = FloatArray(3)
+                Color.colorToHSV(pixel, hsv)
 
-            val hsv = FloatArray(3)
-            Color.colorToHSV(pixel, hsv)
+                // Ignore background and detect colored box pixels.
+                if (hsv[1] > 0.25f && hsv[2] > 0.25f) {
 
-            // Detect strongly colored box pixels.
-            val isBoxPixel =
-                hsv[1] > 0.55f &&
-                hsv[2] > 0.30f
-
-            if (isBoxPixel) {
-
-                if (startX == -1) {
-                    startX = x
+                    if (left == -1) left = x
+                    right = x
                 }
+            }
 
-                endX = x
-
-            } else {
-
-                if (startX != -1) {
-
-                    val segmentWidth =
-                        endX - startX + 1
-
-                    if (segmentWidth > longestWidth) {
-                        longestWidth = segmentWidth
-                        longestStart = startX
-                        longestEnd = endX
-                    }
-
-                    startX = -1
-                }
+            if (left >= 0 && right - left > width * 0.10f) {
+                rows.add(Box(left, right, y, y))
             }
         }
 
-        if (startX != -1) {
-            val segmentWidth = endX - startX + 1
-
-            if (segmentWidth > longestWidth) {
-                longestWidth = segmentWidth
-                longestStart = startX
-                longestEnd = endX
-            }
-        }
-
-        if (longestStart == -1 || longestWidth < width * 0.10f) {
+        if (rows.isEmpty()) {
             return DetectionResult(
-                0f,
-                targetCenter,
-                Float.MAX_VALUE,
-                false,
-                false
+                null, null, Float.MAX_VALUE, false, false
             )
         }
 
-        val boxCenter =
-            (longestStart + longestEnd) / 2f
+        val groups = mutableListOf<Box>()
 
-        val difference =
-            abs(boxCenter - targetCenter)
+        var current = rows.first()
 
-        val tolerance =
-            width * TOLERANCE_RATIO
+        for (row in rows.drop(1)) {
+
+            if (row.top <= current.bottom + 2) {
+                current = Box(
+                    minOf(current.left, row.left),
+                    maxOf(current.right, row.right),
+                    current.top,
+                    row.bottom
+                )
+            } else {
+                groups.add(current)
+                current = row
+            }
+        }
+
+        groups.add(current)
+
+        val boxes = groups.filter {
+            it.width > width * 0.15f &&
+            it.bottom - it.top > 5
+        }.sortedByDescending { it.bottom }
+
+        if (boxes.size < 2) {
+            return DetectionResult(
+                null, null, Float.MAX_VALUE, false, false
+            )
+        }
+
+        val fixed = boxes[0]
+        val moving = boxes[1]
+
+        val difference = abs(
+            fixed.centerX - moving.centerX
+        )
+
+        val aligned = difference <= width * 0.01f
 
         return DetectionResult(
-            boxCenterX = boxCenter,
-            targetCenterX = targetCenter,
-            difference = difference,
-            aligned = difference <= tolerance,
-            detected = true
+            moving,
+            fixed,
+            difference,
+            aligned,
+            true
         )
     }
 }
