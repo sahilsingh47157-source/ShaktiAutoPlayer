@@ -42,5 +42,9 @@
             android:name=".FloatingControlService"
             android:exported="false" />
 
+        <service
+            android:name=".CalibrationOverlayService"
+            android:exported="false" />
+
     </application>
 </manifest>
