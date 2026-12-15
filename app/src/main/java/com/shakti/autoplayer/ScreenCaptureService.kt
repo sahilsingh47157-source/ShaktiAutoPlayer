@@ -26,11 +26,20 @@ import android.widget.Toast
 class ScreenCaptureService : Service() {
 
     companion object {
-        const val ACTION_START = "com.shakti.autoplayer.START_CAPTURE"
-        const val ACTION_STOP = "com.shakti.autoplayer.STOP_CAPTURE"
-        const val ACTION_DETECTION_START = "com.shakti.autoplayer.DETECTION_START"
-        const val ACTION_DETECTION_PAUSE = "com.shakti.autoplayer.DETECTION_PAUSE"
-        const val ACTION_DETECTION_STOP = "com.shakti.autoplayer.DETECTION_STOP"
+        const val ACTION_START =
+            "com.shakti.autoplayer.START_CAPTURE"
+
+        const val ACTION_STOP =
+            "com.shakti.autoplayer.STOP_CAPTURE"
+
+        const val ACTION_DETECTION_START =
+            "com.shakti.autoplayer.DETECTION_START"
+
+        const val ACTION_DETECTION_PAUSE =
+            "com.shakti.autoplayer.DETECTION_PAUSE"
+
+        const val ACTION_DETECTION_STOP =
+            "com.shakti.autoplayer.DETECTION_STOP"
 
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_DATA = "result_data"
@@ -53,16 +62,18 @@ class ScreenCaptureService : Service() {
     private var isStopping = false
 
     @Volatile
-    private var isPaused = false
+    private var isPaused = true
 
     private var lastFrameTime = 0L
 
     override fun onCreate() {
         super.onCreate()
+
         createNotificationChannel()
 
         workerThread = HandlerThread("ShaktiScreenCapture")
         workerThread?.start()
+
         workerHandler = Handler(workerThread!!.looper)
     }
 
@@ -75,23 +86,30 @@ class ScreenCaptureService : Service() {
         when (intent?.action) {
 
             ACTION_START -> {
+
+                if (projection != null) {
+                    showToast("Screen capture already active")
+                    return START_NOT_STICKY
+                }
+
                 isStopping = false
-                isPaused = false
+                isPaused = true
 
                 val resultCode = intent.getIntExtra(
                     EXTRA_RESULT_CODE,
                     0
                 )
 
-                val data: Intent? = if (Build.VERSION.SDK_INT >= 33) {
-                    intent.getParcelableExtra(
-                        EXTRA_DATA,
-                        Intent::class.java
-                    )
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableExtra(EXTRA_DATA)
-                }
+                val data: Intent? =
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        intent.getParcelableExtra(
+                            EXTRA_DATA,
+                            Intent::class.java
+                        )
+                    } else {
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(EXTRA_DATA)
+                    }
 
                 if (resultCode == Activity.RESULT_OK && data != null) {
                     startForegroundNotification()
@@ -102,8 +120,12 @@ class ScreenCaptureService : Service() {
             }
 
             ACTION_DETECTION_START -> {
-                isPaused = false
-                showToast("Detection resumed")
+                if (projection != null && !isStopping) {
+                    isPaused = false
+                    showToast("Detection started")
+                } else {
+                    showToast("First enable screen capture")
+                }
             }
 
             ACTION_DETECTION_PAUSE -> {
@@ -111,7 +133,12 @@ class ScreenCaptureService : Service() {
                 showToast("Detection paused")
             }
 
-            ACTION_DETECTION_STOP, ACTION_STOP -> {
+            ACTION_DETECTION_STOP -> {
+                isPaused = true
+                showToast("Detection stopped")
+            }
+
+            ACTION_STOP -> {
                 stopCapture()
             }
         }
@@ -123,7 +150,7 @@ class ScreenCaptureService : Service() {
 
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Shakti Auto Player")
-            .setContentText("Screen detection is active")
+            .setContentText("Screen capture is active")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setOngoing(true)
             .build()
@@ -139,7 +166,11 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    private fun startCapture(resultCode: Int, data: Intent) {
+    private fun startCapture(
+        resultCode: Int,
+        data: Intent
+    ) {
+
         try {
             val manager = getSystemService(
                 MEDIA_PROJECTION_SERVICE
@@ -174,7 +205,9 @@ class ScreenCaptureService : Service() {
             )
 
             imageReader?.setOnImageAvailableListener(
-                { reader -> processFrame(reader) },
+                { reader ->
+                    processFrame(reader)
+                },
                 workerHandler
             )
 
@@ -189,7 +222,7 @@ class ScreenCaptureService : Service() {
                 workerHandler
             )
 
-            showToast("Screen capture started")
+            showToast("Screen capture ready. Press START.")
 
         } catch (e: Exception) {
             Log.e(TAG, "Capture error", e)
@@ -199,7 +232,6 @@ class ScreenCaptureService : Service() {
     }
 
     private fun processFrame(reader: ImageReader) {
-        if (isStopping || isPaused) return
 
         var image: Image? = null
         var fullBitmap: Bitmap? = null
@@ -208,8 +240,12 @@ class ScreenCaptureService : Service() {
         try {
             image = reader.acquireLatestImage() ?: return
 
+            if (isStopping || isPaused) return
+
             val now = System.currentTimeMillis()
+
             if (now - lastFrameTime < 100) return
+
             lastFrameTime = now
 
             val plane = image.planes[0]
@@ -217,11 +253,15 @@ class ScreenCaptureService : Service() {
 
             val pixelStride = plane.pixelStride
             val rowStride = plane.rowStride
+
             val width = image.width
             val height = image.height
 
-            val rowPadding = rowStride - pixelStride * width
-            val bitmapWidth = width + rowPadding / pixelStride
+            val rowPadding =
+                rowStride - pixelStride * width
+
+            val bitmapWidth =
+                width + rowPadding / pixelStride
 
             fullBitmap = Bitmap.createBitmap(
                 bitmapWidth,
@@ -239,27 +279,43 @@ class ScreenCaptureService : Service() {
                 height
             )
 
-            val result = BoxAlignmentDetector.detect(screenBitmap)
+            val bitmap = screenBitmap ?: return
+
+            val result = BoxAlignmentDetector.detect(
+                bitmap,
+                this@ScreenCaptureService
+            )
 
             if (result.detected) {
+
                 Log.d(
                     TAG,
-                    "Detected=${result.detected}, " +
-                    "Aligned=${result.aligned}, " +
-                    "Left=${result.leftBoundary}, " +
-                    "Right=${result.rightBoundary}, " +
-                    "Center=${result.movingCenter}"
+                    "DETECTED=${result.detected}, " +
+                    "ALIGNED=${result.aligned}, " +
+                    "LEFT=${result.leftBoundary}, " +
+                    "RIGHT=${result.rightBoundary}, " +
+                    "CENTER_X=${result.tapX}, " +
+                    "CENTER_Y=${result.tapY}"
                 )
+
             } else {
-                Log.d(TAG, "Waiting for game target")
+
+                Log.d(
+                    TAG,
+                    "Waiting for target object"
+                )
             }
 
-            // Auto Tap abhi jaan-boojhkar band hai.
-            // Pehle game detection ko test karke sahi karna zaroori hai.
+            // Auto Tap abhi disabled hai.
+            // Detector ko game par verify karne ke baad hi
+            // automatic tapping enable karna chahiye.
 
         } catch (e: Exception) {
+
             Log.e(TAG, "Frame processing error", e)
+
         } finally {
+
             screenBitmap?.recycle()
             fullBitmap?.recycle()
             image?.close()
@@ -267,8 +323,11 @@ class ScreenCaptureService : Service() {
     }
 
     private fun stopCapture() {
+
         if (isStopping) return
+
         isStopping = true
+        isPaused = true
 
         try {
             imageReader?.setOnImageAvailableListener(null, null)
@@ -281,20 +340,26 @@ class ScreenCaptureService : Service() {
 
             val oldProjection = projection
             projection = null
+
             oldProjection?.stop()
 
             stopForeground(STOP_FOREGROUND_REMOVE)
 
         } catch (e: Exception) {
+
             Log.e(TAG, "Stop error", e)
+
         } finally {
+
             stopSelf()
             showToast("Screen capture stopped")
         }
     }
 
     private fun createNotificationChannel() {
+
         if (Build.VERSION.SDK_INT >= 26) {
+
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "Shakti Screen Capture",
@@ -307,6 +372,7 @@ class ScreenCaptureService : Service() {
     }
 
     private fun showToast(message: String) {
+
         mainHandler.post {
             Toast.makeText(
                 this,
@@ -317,14 +383,22 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onDestroy() {
+
         if (!isStopping) {
+
             isStopping = true
+
             virtualDisplay?.release()
             imageReader?.close()
             projection?.stop()
+
+            virtualDisplay = null
+            imageReader = null
+            projection = null
         }
 
         workerThread?.quitSafely()
+
         workerThread = null
         workerHandler = null
 
