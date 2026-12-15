@@ -3,6 +3,7 @@ package com.shakti.autoplayer
 import android.app.Activity
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -18,6 +19,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val SCREEN_CAPTURE_REQUEST = 100
+        private const val OVERLAY_REQUEST = 101
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -26,7 +28,7 @@ class MainActivity : Activity() {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(30, 30, 30, 30)
+            setPadding(25, 25, 25, 25)
             setBackgroundColor(Color.WHITE)
         }
 
@@ -39,52 +41,78 @@ class MainActivity : Activity() {
 
         status = TextView(this).apply {
             text = "Status: Ready"
-            textSize = 18f
+            textSize = 16f
             setTextColor(Color.DKGRAY)
             gravity = Gravity.CENTER
-            setPadding(10, 30, 10, 30)
+            setPadding(10, 25, 10, 25)
         }
 
         val accessibility = Button(this).apply {
-            text = "ENABLE AUTO TAP"
+            text = "ENABLE ACCESSIBILITY"
+            setOnClickListener {
+                startActivity(
+                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                )
+            }
         }
 
-        val start = Button(this).apply {
-            text = "START SCREEN CAPTURE"
+        val overlay = Button(this).apply {
+            text = "ENABLE FLOATING PANEL"
+            setOnClickListener {
+                if (Build.VERSION.SDK_INT >= 23 &&
+                    !Settings.canDrawOverlays(this@MainActivity)
+                ) {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                    startActivityForResult(intent, OVERLAY_REQUEST)
+                } else {
+                    startFloatingPanel()
+                }
+            }
         }
 
-        val stop = Button(this).apply {
-            text = "STOP"
+        val enable = Button(this).apply {
+            text = "ENABLE AUTO PLAYER"
+            setOnClickListener {
+                if (Build.VERSION.SDK_INT >= 23 &&
+                    !Settings.canDrawOverlays(this@MainActivity)
+                ) {
+                    status.text = "Enable Floating Panel permission first"
+                    return@setOnClickListener
+                }
+
+                requestScreenCapture()
+            }
         }
 
         layout.addView(title)
         layout.addView(status)
         layout.addView(accessibility)
-        layout.addView(start)
-        layout.addView(stop)
+        layout.addView(overlay)
+        layout.addView(enable)
 
         setContentView(layout)
+    }
 
-        accessibility.setOnClickListener {
-            startActivity(
-                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-            )
-        }
-
-        start.setOnClickListener {
-            requestScreenCapture()
-        }
-
-        stop.setOnClickListener {
-            val stopIntent = Intent(
+    private fun startFloatingPanel() {
+        try {
+            val intent = Intent(
                 this,
-                ScreenCaptureService::class.java
-            ).apply {
-                action = ScreenCaptureService.ACTION_STOP
+                FloatingControlService::class.java
+            )
+
+            if (Build.VERSION.SDK_INT >= 26) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
             }
 
-            startService(stopIntent)
-            status.text = "Status: Stopped"
+            status.text = "Status: Floating panel enabled"
+
+        } catch (e: Exception) {
+            status.text = "Panel error: ${e.message}"
         }
     }
 
@@ -99,13 +127,21 @@ class MainActivity : Activity() {
         )
     }
 
-    @Deprecated("Deprecated in Android API")
+    @Deprecated("Deprecated Android API")
     override fun onActivityResult(
         requestCode: Int,
         resultCode: Int,
         data: Intent?
     ) {
         super.onActivityResult(requestCode, resultCode, data)
+
+        if (requestCode == OVERLAY_REQUEST) {
+            if (Build.VERSION.SDK_INT < 23 ||
+                Settings.canDrawOverlays(this)
+            ) {
+                startFloatingPanel()
+            }
+        }
 
         if (requestCode == SCREEN_CAPTURE_REQUEST) {
             if (resultCode == RESULT_OK && data != null) {
@@ -131,10 +167,11 @@ class MainActivity : Activity() {
                     startService(serviceIntent)
                 }
 
-                status.text = "Status: Screen capture starting..."
+                startFloatingPanel()
+                status.text = "Status: Auto Player enabled"
 
             } else {
-                status.text = "Status: Permission denied"
+                status.text = "Status: Screen permission denied"
             }
         }
     }
