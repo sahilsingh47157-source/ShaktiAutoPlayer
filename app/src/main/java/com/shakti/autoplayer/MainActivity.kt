@@ -18,7 +18,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
 
     companion object {
-        private const val SCREEN_CAPTURE_REQUEST = 100
+        private const val CAPTURE_REQUEST = 100
         private const val OVERLAY_REQUEST = 101
     }
 
@@ -44,11 +44,11 @@ class MainActivity : Activity() {
             textSize = 16f
             setTextColor(Color.DKGRAY)
             gravity = Gravity.CENTER
-            setPadding(10, 25, 10, 25)
+            setPadding(10, 20, 10, 20)
         }
 
         val accessibility = Button(this).apply {
-            text = "ENABLE ACCESSIBILITY"
+            text = "1. ENABLE ACCESSIBILITY"
             setOnClickListener {
                 startActivity(
                     Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
@@ -57,33 +57,35 @@ class MainActivity : Activity() {
         }
 
         val overlay = Button(this).apply {
-            text = "ENABLE FLOATING PANEL"
+            text = "2. ENABLE FLOATING PANEL"
             setOnClickListener {
                 if (Build.VERSION.SDK_INT >= 23 &&
                     !Settings.canDrawOverlays(this@MainActivity)
                 ) {
-                    val intent = Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:$packageName")
+                    startActivityForResult(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        ),
+                        OVERLAY_REQUEST
                     )
-                    startActivityForResult(intent, OVERLAY_REQUEST)
                 } else {
-                    startFloatingPanel()
+                    enableFloatingPanel()
                 }
             }
         }
 
-        val enable = Button(this).apply {
-            text = "ENABLE AUTO PLAYER"
+        val start = Button(this).apply {
+            text = "3. ENABLE AUTO PLAYER"
             setOnClickListener {
                 if (Build.VERSION.SDK_INT >= 23 &&
                     !Settings.canDrawOverlays(this@MainActivity)
                 ) {
-                    status.text = "Enable Floating Panel permission first"
+                    status.text = "First enable Floating Panel permission"
                     return@setOnClickListener
                 }
 
-                requestScreenCapture()
+                requestCapture()
             }
         }
 
@@ -91,39 +93,30 @@ class MainActivity : Activity() {
         layout.addView(status)
         layout.addView(accessibility)
         layout.addView(overlay)
-        layout.addView(enable)
+        layout.addView(start)
 
         setContentView(layout)
     }
 
-    private fun startFloatingPanel() {
+    private fun enableFloatingPanel() {
         try {
-            val intent = Intent(
-                this,
-                FloatingControlService::class.java
+            startService(
+                Intent(this, FloatingControlService::class.java)
             )
-
-            if (Build.VERSION.SDK_INT >= 26) {
-                startForegroundService(intent)
-            } else {
-                startService(intent)
-            }
-
-            status.text = "Status: Floating panel enabled"
-
+            status.text = "Floating Panel enabled"
         } catch (e: Exception) {
             status.text = "Panel error: ${e.message}"
         }
     }
 
-    private fun requestScreenCapture() {
+    private fun requestCapture() {
         val manager = getSystemService(
             MEDIA_PROJECTION_SERVICE
         ) as MediaProjectionManager
 
         startActivityForResult(
             manager.createScreenCaptureIntent(),
-            SCREEN_CAPTURE_REQUEST
+            CAPTURE_REQUEST
         )
     }
 
@@ -139,11 +132,11 @@ class MainActivity : Activity() {
             if (Build.VERSION.SDK_INT < 23 ||
                 Settings.canDrawOverlays(this)
             ) {
-                startFloatingPanel()
+                enableFloatingPanel()
             }
         }
 
-        if (requestCode == SCREEN_CAPTURE_REQUEST) {
+        if (requestCode == CAPTURE_REQUEST) {
             if (resultCode == RESULT_OK && data != null) {
 
                 val serviceIntent = Intent(
@@ -167,11 +160,10 @@ class MainActivity : Activity() {
                     startService(serviceIntent)
                 }
 
-                startFloatingPanel()
-                status.text = "Status: Auto Player enabled"
-
+                enableFloatingPanel()
+                status.text = "Screen capture enabled"
             } else {
-                status.text = "Status: Screen permission denied"
+                status.text = "Screen permission denied"
             }
         }
     }
