@@ -1,129 +1,284 @@
 package com.shakti.autoplayer
 
-import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.Image
+import android.media.ImageReader
+import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
-import android.os.Bundle
-import android.view.Gravity
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
-import android.graphics.Color
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.Looper
+import android.widget.Toast
 
-class MainActivity : Activity() {
-
-    private lateinit var status: TextView
+class ScreenCaptureService : Service() {
 
     companion object {
-        private const val SCREEN_CAPTURE_REQUEST = 100
+        const val ACTION_START = "com.shakti.autoplayer.START_CAPTURE"
+        const val ACTION_STOP = "com.shakti.autoplayer.STOP_CAPTURE"
+        const val EXTRA_RESULT_CODE = "result_code"
+        const val EXTRA_DATA = "result_data"
+
+        private const val CHANNEL_ID = "shakti_capture"
+        private const val NOTIFICATION_ID = 1001
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+    private var projection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
+    private var workerThread: HandlerThread? = null
+    private var workerHandler: Handler? = null
 
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(30, 30, 30, 30)
-            setBackgroundColor(Color.WHITE)
-        }
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var lastFrameTime = 0L
+    private var isStopping = false
 
-        val title = TextView(this).apply {
-            text = "SHAKTI AUTO PLAYER"
-            textSize = 25f
-            setTextColor(Color.BLACK)
-            gravity = Gravity.CENTER
-        }
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannel()
 
-        status = TextView(this).apply {
-            text = "Status: Ready"
-            textSize = 18f
-            setTextColor(Color.DKGRAY)
-            gravity = Gravity.CENTER
-            setPadding(10, 30, 10, 30)
-        }
-
-        val start = Button(this).apply {
-            text = "START SCREEN CAPTURE"
-        }
-
-        val stop = Button(this).apply {
-            text = "STOP"
-        }
-
-        layout.addView(title)
-        layout.addView(status)
-        layout.addView(start)
-        layout.addView(stop)
-
-        setContentView(layout)
-
-        start.setOnClickListener {
-            requestScreenCapture()
-        }
-
-        stop.setOnClickListener {
-            val intent = Intent(
-                this,
-                ScreenCaptureService::class.java
-            ).apply {
-                action = ScreenCaptureService.ACTION_STOP
-            }
-
-            startService(intent)
-            status.text = "Status: Stopped"
-        }
+        workerThread = HandlerThread("ShaktiScreenCapture")
+        workerThread?.start()
+        workerHandler = Handler(workerThread!!.looper)
     }
 
-    private fun requestScreenCapture() {
-        val manager = getSystemService(
-            MEDIA_PROJECTION_SERVICE
-        ) as MediaProjectionManager
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int
+    ): Int {
 
-        startActivityForResult(
-            manager.createScreenCaptureIntent(),
-            SCREEN_CAPTURE_REQUEST
-        )
-    }
+        when (intent?.action) {
+            ACTION_START -> {
+                val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
 
-    @Deprecated("Deprecated in Android API")
-    override fun onActivityResult(
-        requestCode: Int,
-        resultCode: Int,
-        data: Intent?
-    ) {
-        super.onActivityResult(requestCode, resultCode, data)
-
-        if (requestCode == SCREEN_CAPTURE_REQUEST) {
-            if (resultCode == RESULT_OK && data != null) {
-
-                val serviceIntent = Intent(
-                    this,
-                    ScreenCaptureService::class.java
-                ).apply {
-                    action = ScreenCaptureService.ACTION_START
-                    putExtra(
-                        ScreenCaptureService.EXTRA_RESULT_CODE,
-                        resultCode
-                    )
-                    putExtra(
-                        ScreenCaptureService.EXTRA_DATA,
-                        data
-                    )
-                }
-
-                if (Build.VERSION.SDK_INT >= 26) {
-                    startForegroundService(serviceIntent)
+                val data: Intent? = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(EXTRA_DATA, Intent::class.java)
                 } else {
-                    startService(serviceIntent)
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(EXTRA_DATA)
                 }
 
-                status.text = "Status: Screen capture starting..."
-
-            } else {
-                status.text = "Status: Permission denied"
+                if (resultCode == RESULT_OK && data != null) {
+                    startForegroundServiceNotification()
+                    startCapture(resultCode, data)
+                } else {
+                    stopSelf()
+                }
             }
+
+            ACTION_STOP -> stopCapture()
         }
+
+        return START_NOT_STICKY
+    }
+
+    private fun startForegroundServiceNotification() {
+        val notification = if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }.setContentTitle("Shakti Auto Player")
+            .setContentText("Screen capture is active")
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setOngoing(true)
+            .build()
+
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun startCapture(resultCode: Int, data: Intent) {
+        try {
+            val manager = getSystemService(
+                MEDIA_PROJECTION_SERVICE
+            ) as MediaProjectionManager
+
+            val mediaProjection = manager.getMediaProjection(resultCode, data)
+            projection = mediaProjection
+
+            val metrics = resources.displayMetrics
+            val width = metrics.widthPixels
+            val height = metrics.heightPixels
+            val density = metrics.densityDpi
+
+            mediaProjection.registerCallback(
+                object : MediaProjection.Callback() {
+                    override fun onStop() {
+                        stopCapture()
+                    }
+                },
+                workerHandler
+            )
+
+            imageReader = ImageReader.newInstance(
+                width,
+                height,
+                PixelFormat.RGBA_8888,
+                2
+            )
+
+            imageReader?.setOnImageAvailableListener(
+                { reader -> processFrame(reader) },
+                workerHandler
+            )
+
+            virtualDisplay = mediaProjection.createVirtualDisplay(
+                "ShaktiAutoPlayerDisplay",
+                width,
+                height,
+                density,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                imageReader?.surface,
+                null,
+                workerHandler
+            )
+
+            showToast("Screen capture started")
+
+        } catch (e: Exception) {
+            showToast("Capture error: ${e.message}")
+            stopCapture()
+        }
+    }
+
+    private fun processFrame(reader: ImageReader) {
+        var image: Image? = null
+        var fullBitmap: Bitmap? = null
+        var screenBitmap: Bitmap? = null
+
+        try {
+            image = reader.acquireLatestImage() ?: return
+
+            val now = System.currentTimeMillis()
+            if (now - lastFrameTime < 33) return
+            lastFrameTime = now
+
+            val plane = image.planes[0]
+            val buffer = plane.buffer
+            val pixelStride = plane.pixelStride
+            val rowStride = plane.rowStride
+
+            val width = image.width
+            val height = image.height
+            val rowPadding = rowStride - pixelStride * width
+            val bitmapWidth = width + rowPadding / pixelStride
+
+            fullBitmap = Bitmap.createBitmap(
+                bitmapWidth,
+                height,
+                Bitmap.Config.ARGB_8888
+            )
+
+            fullBitmap.copyPixelsFromBuffer(buffer)
+
+            screenBitmap = Bitmap.createBitmap(
+                fullBitmap,
+                0,
+                0,
+                width,
+                height
+            )
+
+            // Screen detection will be connected in the next step.
+
+        } catch (e: Exception) {
+            // Ignore unavailable frames.
+        } finally {
+            screenBitmap?.recycle()
+            fullBitmap?.recycle()
+            image?.close()
+        }
+    }
+
+    private fun stopCapture() {
+        if (isStopping) return
+        isStopping = true
+
+        try {
+            imageReader?.setOnImageAvailableListener(null, null)
+
+            virtualDisplay?.release()
+            virtualDisplay = null
+
+            imageReader?.close()
+            imageReader = null
+
+            val oldProjection = projection
+            projection = null
+            oldProjection?.stop()
+
+            if (Build.VERSION.SDK_INT >= 24) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            }
+
+        } catch (e: Exception) {
+            // Cleanup safely.
+        } finally {
+            stopSelf()
+            showToast("Screen capture stopped")
+        }
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Shakti Screen Capture",
+                NotificationManager.IMPORTANCE_LOW
+            )
+
+            val manager = getSystemService(
+                NotificationManager::class.java
+            )
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun showToast(message: String) {
+        mainHandler.post {
+            Toast.makeText(
+                this,
+                message,
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    override fun onDestroy() {
+        if (!isStopping) {
+            isStopping = true
+            virtualDisplay?.release()
+            imageReader?.close()
+            projection?.stop()
+        }
+
+        workerThread?.quitSafely()
+        workerThread = null
+        workerHandler = null
+
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? {
+        return null
     }
 }
