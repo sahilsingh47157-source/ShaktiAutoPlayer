@@ -38,15 +38,20 @@ class ScreenCaptureService : Service() {
     private var projection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
+
     private var workerThread: HandlerThread? = null
     private var workerHandler: Handler? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var lastFrameTime = 0L
+    @Volatile
     private var isStopping = false
-    private var detectionMessageShown = false
-    private var lastAlignmentLogTime = 0L
+
+    @Volatile
+    private var hasTappedThisAlignment = false
+
+    private var lastFrameTime = 0L
+    private var lastTapTime = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -66,8 +71,10 @@ class ScreenCaptureService : Service() {
         when (intent?.action) {
 
             ACTION_START -> {
+
                 isStopping = false
-                detectionMessageShown = false
+                hasTappedThisAlignment = false
+                lastTapTime = 0L
 
                 val resultCode = intent.getIntExtra(
                     EXTRA_RESULT_CODE,
@@ -110,7 +117,7 @@ class ScreenCaptureService : Service() {
             Notification.Builder(this)
         }
             .setContentTitle("Shakti Auto Player")
-            .setContentText("Screen detection is active")
+            .setContentText("Game detection is active")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setOngoing(true)
             .build()
@@ -130,7 +137,6 @@ class ScreenCaptureService : Service() {
         resultCode: Int,
         data: Intent
     ) {
-
         try {
             val manager = getSystemService(
                 MEDIA_PROJECTION_SERVICE
@@ -182,7 +188,7 @@ class ScreenCaptureService : Service() {
                 workerHandler
             )
 
-            showToast("Screen detection started")
+            showToast("Detection started")
 
         } catch (e: Exception) {
             Log.e(TAG, "Capture error", e)
@@ -198,6 +204,8 @@ class ScreenCaptureService : Service() {
         var screenBitmap: Bitmap? = null
 
         try {
+            if (isStopping) return
+
             image = reader.acquireLatestImage() ?: return
 
             val now = System.currentTimeMillis()
@@ -239,55 +247,58 @@ class ScreenCaptureService : Service() {
                 height
             )
 
-            // Detect both game bars.
             val result = BoxAlignmentDetector.detect(
                 screenBitmap
             )
 
-            if (result.detected) {
+            if (!result.detected) {
+                hasTappedThisAlignment = false
+                Log.d(TAG, "Waiting for game bars")
+                return
+            }
 
-                Log.d(
-                    TAG,
-                    "Bars detected. " +
-                    "Difference: ${result.difference}, " +
-                    "Aligned: ${result.aligned}"
-                )
+            Log.d(
+                TAG,
+                "Detected=${result.detected}, " +
+                "Aligned=${result.aligned}, " +
+                "Center=${result.movingCenter}, " +
+                "Left=${result.leftBoundary}, " +
+                "Right=${result.rightBoundary}"
+            )
 
-                if (!detectionMessageShown) {
-                    detectionMessageShown = true
+            if (!result.aligned) {
+                hasTappedThisAlignment = false
+                return
+            }
 
-                    showToast(
-                        "Two bars detected. Testing alignment."
+            // One tap for each alignment.
+            if (
+                !hasTappedThisAlignment &&
+                now - lastTapTime >= 500
+            ) {
+                hasTappedThisAlignment = true
+                lastTapTime = now
+
+                val tapService = AutoTapService.instance
+
+                if (tapService != null) {
+                    AutoTapService.tapOnce(
+                        result.tapX,
+                        result.tapY
                     )
+
+                    showToast("Alignment detected - Tap sent")
+                    Log.d(TAG, "AUTO TAP SENT")
+
+                } else {
+                    showToast("Enable Accessibility service first")
+                    Log.e(TAG, "Accessibility service unavailable")
                 }
-
-                if (
-                    result.aligned &&
-                    now - lastAlignmentLogTime > 1000
-                ) {
-                    lastAlignmentLogTime = now
-
-                    Log.d(
-                        TAG,
-                        "BARS ALIGNED"
-                    )
-                }
-
-            } else {
-
-                Log.d(
-                    TAG,
-                    "Waiting for two bars..."
-                )
             }
 
         } catch (e: Exception) {
 
-            Log.e(
-                TAG,
-                "Frame processing error",
-                e
-            )
+            Log.e(TAG, "Frame processing error", e)
 
         } finally {
 
@@ -303,10 +314,7 @@ class ScreenCaptureService : Service() {
         isStopping = true
 
         try {
-            imageReader?.setOnImageAvailableListener(
-                null,
-                null
-            )
+            imageReader?.setOnImageAvailableListener(null, null)
 
             virtualDisplay?.release()
             virtualDisplay = null
@@ -350,7 +358,6 @@ class ScreenCaptureService : Service() {
     }
 
     private fun showToast(message: String) {
-
         mainHandler.post {
             Toast.makeText(
                 this,
