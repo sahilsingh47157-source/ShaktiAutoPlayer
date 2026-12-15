@@ -1,14 +1,24 @@
 package com.shakti.autoplayer
 
 import android.app.Activity
+import android.content.Intent
+import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Bundle
-import android.graphics.Color
+import android.provider.Settings
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.graphics.Color
 
 class MainActivity : Activity() {
+
+    private lateinit var status: TextView
+
+    companion object {
+        private const val SCREEN_CAPTURE_REQUEST = 100
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -27,39 +37,95 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
         }
 
-        val status = TextView(this).apply {
+        status = TextView(this).apply {
             text = "Status: Ready"
             textSize = 18f
+            setTextColor(Color.DKGRAY)
             gravity = Gravity.CENTER
             setPadding(10, 30, 10, 30)
         }
 
+        val accessibility = Button(this).apply {
+            text = "ENABLE AUTO TAP"
+        }
+
         val start = Button(this).apply {
-            text = "START"
+            text = "START SCREEN CAPTURE"
         }
 
         val stop = Button(this).apply {
             text = "STOP"
-            isEnabled = false
         }
 
         layout.addView(title)
         layout.addView(status)
+        layout.addView(accessibility)
         layout.addView(start)
         layout.addView(stop)
 
+        setContentView(layout)
+
+        accessibility.setOnClickListener {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+
         start.setOnClickListener {
-            status.text = "Status: Ready for setup"
-            start.isEnabled = false
-            stop.isEnabled = true
+            requestScreenCapture()
         }
 
         stop.setOnClickListener {
-            status.text = "Status: Stopped"
-            start.isEnabled = true
-            stop.isEnabled = false
-        }
+            val intent = Intent(
+                this,
+                ScreenCaptureService::class.java
+            ).apply {
+                action = ScreenCaptureService.ACTION_STOP
+            }
 
-        setContentView(layout)
+            startService(intent)
+            status.text = "Status: Stopped"
+        }
+    }
+
+    private fun requestScreenCapture() {
+        val manager = getSystemService(
+            MEDIA_PROJECTION_SERVICE
+        ) as MediaProjectionManager
+
+        startActivityForResult(
+            manager.createScreenCaptureIntent(),
+            SCREEN_CAPTURE_REQUEST
+        )
+    }
+
+    @Deprecated("Deprecated in Android API")
+    override fun onActivityResult(
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?
+    ) {
+        super.onActivityResult(requestCode, resultCode, data)
+
+        if (requestCode == SCREEN_CAPTURE_REQUEST) {
+            if (resultCode == RESULT_OK && data != null) {
+                val serviceIntent = Intent(
+                    this,
+                    ScreenCaptureService::class.java
+                ).apply {
+                    action = ScreenCaptureService.ACTION_START
+                    putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode)
+                    putExtra(ScreenCaptureService.EXTRA_DATA, data)
+                }
+
+                if (Build.VERSION.SDK_INT >= 26) {
+                    startForegroundService(serviceIntent)
+                } else {
+                    startService(serviceIntent)
+                }
+
+                status.text = "Status: Screen capture starting..."
+            } else {
+                status.text = "Status: Permission denied"
+            }
+        }
     }
 }
