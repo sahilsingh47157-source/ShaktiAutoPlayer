@@ -29,11 +29,18 @@ object BoxAlignmentDetector {
             Context.MODE_PRIVATE
         )
 
-        val leftSaved = prefs.getFloat("left_line", 0.35f)
-        val rightSaved = prefs.getFloat("right_line", 0.65f)
+        val leftSaved = prefs.getFloat(
+            "left_line", width * 0.35f
+        )
+        val rightSaved = prefs.getFloat(
+            "right_line", width * 0.65f
+        )
 
-        val left = (minOf(leftSaved, rightSaved) * width).toInt()
-        val right = (maxOf(leftSaved, rightSaved) * width).toInt()
+        val left = minOf(leftSaved, rightSaved)
+            .toInt().coerceIn(0, width - 1)
+
+        val right = maxOf(leftSaved, rightSaved)
+            .toInt().coerceIn(0, width - 1)
 
         if (right - left < 10) {
             return notDetected(left, right)
@@ -49,12 +56,14 @@ object BoxAlignmentDetector {
         var bestScore = 0
 
         for (y in startY until endY step 2) {
+
             var score = 0
 
             val fromX = (centerX - scanRadius).coerceAtLeast(0)
             val toX = (centerX + scanRadius).coerceAtMost(width - 1)
 
             for (x in fromX..toX) {
+
                 val pixel = bitmap.getPixel(x, y)
 
                 val r = Color.red(pixel)
