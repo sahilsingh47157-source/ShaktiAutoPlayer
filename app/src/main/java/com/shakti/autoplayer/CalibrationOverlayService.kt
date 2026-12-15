@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
+import kotlin.math.abs
 
 class CalibrationOverlayService : Service() {
 
@@ -34,8 +35,7 @@ class CalibrationOverlayService : Service() {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             else
                 WindowManager.LayoutParams.TYPE_PHONE,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         )
 
@@ -44,12 +44,17 @@ class CalibrationOverlayService : Service() {
         try {
             windowManager.addView(view, params)
         } catch (e: Exception) {
-            Toast.makeText(this, "Overlay error: ${e.message}", Toast.LENGTH_LONG).show()
+            Toast.makeText(
+                this,
+                "Overlay error: ${e.message}",
+                Toast.LENGTH_LONG
+            ).show()
             stopSelf()
         }
     }
 
-    private inner class CalibrationView : View(this@CalibrationOverlayService) {
+    private inner class CalibrationView :
+        View(this@CalibrationOverlayService) {
 
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -75,37 +80,49 @@ class CalibrationOverlayService : Service() {
 
             paint.color = Color.YELLOW
             paint.strokeWidth = 6f
-            canvas.drawLine(leftX, 0f, leftX, height.toFloat(), paint)
+            canvas.drawLine(
+                leftX, 0f, leftX, height.toFloat(), paint
+            )
 
             paint.color = Color.CYAN
-            canvas.drawLine(rightX, 0f, rightX, height.toFloat(), paint)
+            canvas.drawLine(
+                rightX, 0f, rightX, height.toFloat(), paint
+            )
 
-            paint.color = Color.argb(150, 0, 0, 0)
+            paint.color = Color.argb(210, 0, 0, 0)
             canvas.drawRect(
-                0f, 0f, width.toFloat(), 100f, paint
+                0f, 0f, width.toFloat(), 110f, paint
             )
 
             paint.color = Color.WHITE
-            paint.textSize = 34f
-            canvas.drawText("DRAG BOTH LINES TO SET TARGET", 25f, 45f, paint)
+            paint.textSize = 30f
+            canvas.drawText(
+                "DRAG YELLOW AND BLUE LINES",
+                20f, 40f, paint
+            )
 
             paint.color = Color.GREEN
             paint.textSize = 32f
-            canvas.drawText("DONE", width - 130f, 85f, paint)
+            canvas.drawText(
+                "DONE",
+                width - 125f, 85f, paint
+            )
         }
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
+
             when (event.action) {
+
                 MotionEvent.ACTION_DOWN -> {
-                    if (event.y < 110f && event.x > width - 180f) {
+
+                    if (event.y < 110f && event.x > width - 170f) {
                         saveLines()
                         stopSelf()
                         return true
                     }
 
                     activeLine = if (
-                        kotlin.math.abs(event.x - leftX) <
-                        kotlin.math.abs(event.x - rightX)
+                        abs(event.x - leftX) <= abs(event.x - rightX)
                     ) 1 else 2
 
                     moveLine(event.x)
@@ -119,23 +136,27 @@ class CalibrationOverlayService : Service() {
 
                 MotionEvent.ACTION_UP,
                 MotionEvent.ACTION_CANCEL -> {
-                    invalidate()
+                    activeLine = 0
                     return true
                 }
             }
+
             return true
         }
 
         private fun moveLine(x: Float) {
+
             if (activeLine == 1) {
                 leftX = x.coerceIn(0f, width.toFloat())
-            } else {
+            } else if (activeLine == 2) {
                 rightX = x.coerceIn(0f, width.toFloat())
             }
+
             invalidate()
         }
 
         private fun saveLines() {
+
             val left = minOf(leftX, rightX)
             val right = maxOf(leftX, rightX)
 
@@ -153,12 +174,14 @@ class CalibrationOverlayService : Service() {
     }
 
     override fun onDestroy() {
+
         calibrationView?.let {
             try {
                 windowManager.removeView(it)
             } catch (_: Exception) {
             }
         }
+
         calibrationView = null
         super.onDestroy()
     }
