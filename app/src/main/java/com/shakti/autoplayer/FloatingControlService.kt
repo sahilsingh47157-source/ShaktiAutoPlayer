@@ -18,12 +18,6 @@ class FloatingControlService : Service() {
     private var panel: LinearLayout? = null
     private var status: TextView? = null
 
-    companion object {
-        const val ACTION_START = "com.shakti.autoplayer.DETECTION_START"
-        const val ACTION_PAUSE = "com.shakti.autoplayer.DETECTION_PAUSE"
-        const val ACTION_STOP = "com.shakti.autoplayer.DETECTION_STOP"
-    }
-
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -35,7 +29,7 @@ class FloatingControlService : Service() {
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(14, 12, 14, 12)
+            setPadding(12, 10, 12, 10)
             setBackgroundColor(Color.rgb(30, 30, 30))
         }
 
@@ -47,34 +41,34 @@ class FloatingControlService : Service() {
         }
 
         status = TextView(this).apply {
-            text = "Status: Ready"
-            textSize = 12f
-            setTextColor(Color.WHITE)
+            text = "READY"
+            textSize = 13f
+            setTextColor(Color.GREEN)
             gravity = Gravity.CENTER
-            setPadding(4, 8, 4, 8)
+            setPadding(5, 8, 5, 8)
         }
 
         val start = Button(this).apply {
             text = "START"
             setOnClickListener {
-                sendControl(ACTION_START)
-                status?.text = "Status: Detection ON"
+                sendAction(ScreenCaptureService.ACTION_DETECTION_START)
+                status?.text = "RUNNING"
             }
         }
 
         val pause = Button(this).apply {
             text = "PAUSE"
             setOnClickListener {
-                sendControl(ACTION_PAUSE)
-                status?.text = "Status: Paused"
+                sendAction(ScreenCaptureService.ACTION_DETECTION_PAUSE)
+                status?.text = "PAUSED"
             }
         }
 
         val stop = Button(this).apply {
             text = "STOP"
             setOnClickListener {
-                sendControl(ACTION_STOP)
-                status?.text = "Status: Stopped"
+                sendAction(ScreenCaptureService.ACTION_DETECTION_STOP)
+                status?.text = "STOPPED"
             }
         }
 
@@ -103,7 +97,7 @@ class FloatingControlService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.END
-            x = 20
+            x = 15
             y = 150
         }
 
@@ -115,7 +109,7 @@ class FloatingControlService : Service() {
         }
     }
 
-    private fun sendControl(action: String) {
+    private fun sendAction(action: String) {
         val intent = Intent(this, ScreenCaptureService::class.java)
         intent.action = action
         startService(intent)
