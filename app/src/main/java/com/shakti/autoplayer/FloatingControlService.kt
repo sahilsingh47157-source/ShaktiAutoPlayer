@@ -48,6 +48,23 @@ class FloatingControlService : Service() {
             setPadding(5, 8, 5, 8)
         }
 
+        val setLines = Button(this).apply {
+            text = "SET LINES"
+            setOnClickListener {
+                try {
+                    startService(
+                        Intent(
+                            this@FloatingControlService,
+                            CalibrationOverlayService::class.java
+                        )
+                    )
+                    status?.text = "ADJUST LINES"
+                } catch (e: Exception) {
+                    status?.text = "LINE ERROR"
+                }
+            }
+        }
+
         val start = Button(this).apply {
             text = "START"
             setOnClickListener {
@@ -81,6 +98,7 @@ class FloatingControlService : Service() {
 
         layout.addView(heading)
         layout.addView(status)
+        layout.addView(setLines)
         layout.addView(start)
         layout.addView(pause)
         layout.addView(stop)
