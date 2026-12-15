@@ -60,11 +60,16 @@ class CalibrationOverlayService : Service() {
 
         private var leftX = 0f
         private var rightX = 0f
+        private var trackY = 0f
+
         private var activeLine = 0
         private var initialized = false
 
         private val prefs by lazy {
-            getSharedPreferences("shakti_settings", MODE_PRIVATE)
+            getSharedPreferences(
+                "shakti_settings",
+                MODE_PRIVATE
+            )
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -73,32 +78,45 @@ class CalibrationOverlayService : Service() {
             if (!initialized) {
                 leftX = prefs.getFloat("left_line", width * 0.35f)
                 rightX = prefs.getFloat("right_line", width * 0.65f)
+                trackY = prefs.getFloat("track_y", height * 0.55f)
                 initialized = true
             }
-
-            canvas.drawColor(Color.TRANSPARENT)
 
             paint.color = Color.YELLOW
             paint.strokeWidth = 6f
             canvas.drawLine(
-                leftX, 0f, leftX, height.toFloat(), paint
+                leftX, 0f,
+                leftX, height.toFloat(),
+                paint
             )
 
             paint.color = Color.CYAN
             canvas.drawLine(
-                rightX, 0f, rightX, height.toFloat(), paint
+                rightX, 0f,
+                rightX, height.toFloat(),
+                paint
             )
 
-            paint.color = Color.argb(210, 0, 0, 0)
+            paint.color = Color.MAGENTA
+            paint.strokeWidth = 5f
+            canvas.drawLine(
+                0f, trackY,
+                width.toFloat(), trackY,
+                paint
+            )
+
+            paint.color = Color.argb(220, 0, 0, 0)
             canvas.drawRect(
-                0f, 0f, width.toFloat(), 110f, paint
+                0f, 0f,
+                width.toFloat(), 115f,
+                paint
             )
 
             paint.color = Color.WHITE
-            paint.textSize = 30f
+            paint.textSize = 25f
             canvas.drawText(
-                "DRAG YELLOW AND BLUE LINES",
-                20f, 40f, paint
+                "DRAG YELLOW / BLUE / PINK LINES",
+                15f, 35f, paint
             )
 
             paint.color = Color.GREEN
@@ -115,22 +133,29 @@ class CalibrationOverlayService : Service() {
 
                 MotionEvent.ACTION_DOWN -> {
 
-                    if (event.y < 110f && event.x > width - 170f) {
+                    if (event.y < 115f &&
+                        event.x > width - 170f) {
                         saveLines()
                         stopSelf()
                         return true
                     }
 
-                    activeLine = if (
-                        abs(event.x - leftX) <= abs(event.x - rightX)
-                    ) 1 else 2
+                    val distances = listOf(
+                        abs(event.x - leftX),
+                        abs(event.x - rightX),
+                        abs(event.y - trackY)
+                    )
 
-                    moveLine(event.x)
+                    activeLine = distances.indexOf(
+                        distances.minOrNull() ?: 0f
+                    ) + 1
+
+                    moveLine(event.x, event.y)
                     return true
                 }
 
                 MotionEvent.ACTION_MOVE -> {
-                    moveLine(event.x)
+                    moveLine(event.x, event.y)
                     return true
                 }
 
@@ -144,12 +169,12 @@ class CalibrationOverlayService : Service() {
             return true
         }
 
-        private fun moveLine(x: Float) {
+        private fun moveLine(x: Float, y: Float) {
 
-            if (activeLine == 1) {
-                leftX = x.coerceIn(0f, width.toFloat())
-            } else if (activeLine == 2) {
-                rightX = x.coerceIn(0f, width.toFloat())
+            when (activeLine) {
+                1 -> leftX = x.coerceIn(0f, width.toFloat())
+                2 -> rightX = x.coerceIn(0f, width.toFloat())
+                3 -> trackY = y.coerceIn(115f, height.toFloat())
             }
 
             invalidate()
@@ -163,18 +188,18 @@ class CalibrationOverlayService : Service() {
             prefs.edit()
                 .putFloat("left_line", left)
                 .putFloat("right_line", right)
+                .putFloat("track_y", trackY)
                 .apply()
 
             Toast.makeText(
                 this@CalibrationOverlayService,
-                "Target lines saved",
+                "All three lines saved",
                 Toast.LENGTH_SHORT
             ).show()
         }
     }
 
     override fun onDestroy() {
-
         calibrationView?.let {
             try {
                 windowManager.removeView(it)
