@@ -3,6 +3,7 @@ package com.shakti.autoplayer
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import kotlin.math.abs
 
 object BoxAlignmentDetector {
 
@@ -15,6 +16,11 @@ object BoxAlignmentDetector {
         val rightBoundary: Int,
         val movingCenter: Float
     )
+
+    private var previousCenter = -1f
+    private var previousY = -1f
+    private var lastTapTime = 0L
+    private var armed = true
 
     fun detect(
         bitmap: Bitmap,
@@ -29,40 +35,36 @@ object BoxAlignmentDetector {
             Context.MODE_PRIVATE
         )
 
-        val leftSaved = prefs.getFloat(
-            "left_line", width * 0.35f
-        )
-        val rightSaved = prefs.getFloat(
-            "right_line", width * 0.65f
-        )
+        val scaleX = width.toFloat() /
+            context.resources.displayMetrics.widthPixels
 
-        val left = minOf(leftSaved, rightSaved)
-            .toInt().coerceIn(0, width - 1)
+        val left = (
+            prefs.getFloat("left_line", width * 0.35f) * scaleX
+        ).toInt().coerceIn(0, width - 1)
 
-        val right = maxOf(leftSaved, rightSaved)
-            .toInt().coerceIn(0, width - 1)
+        val right = (
+            prefs.getFloat("right_line", width * 0.65f) * scaleX
+        ).toInt().coerceIn(0, width - 1)
+
+        val targetCenter = (left + right) / 2f
 
         if (right - left < 10) {
-            return notDetected(left, right)
+            return result(false, false, left, right)
         }
 
-        val centerX = (left + right) / 2
-        val scanRadius = 12
+        var bestX = -1f
+        var bestY = -1f
+        var bestWidth = 0
 
-        val startY = (height * 0.12f).toInt()
-        val endY = (height * 0.90f).toInt()
+        val minRun = 8
+        val maxRun = (width * 0.35f).toInt()
 
-        var bestY = -1
-        var bestScore = 0
+        for (y in (height * 0.12f).toInt() until
+            (height * 0.90f).toInt() step 2) {
 
-        for (y in startY until endY step 2) {
+            var runStart = -1
 
-            var score = 0
-
-            val fromX = (centerX - scanRadius).coerceAtLeast(0)
-            val toX = (centerX + scanRadius).coerceAtMost(width - 1)
-
-            for (x in fromX..toX) {
+            for (x in 0 until width) {
 
                 val pixel = bitmap.getPixel(x, y)
 
@@ -70,41 +72,92 @@ object BoxAlignmentDetector {
                 val g = Color.green(pixel)
                 val b = Color.blue(pixel)
 
-                val maxColor = maxOf(r, g, b)
-                val minColor = minOf(r, g, b)
+                val colorful =
+                    maxOf(r, g, b) > 150 &&
+                    maxOf(r, g, b) - minOf(r, g, b) > 65
 
-                if (maxColor > 150 && maxColor - minColor > 65) {
-                    score++
+                if (colorful) {
+                    if (runStart == -1) runStart = x
+                } else if (runStart != -1) {
+
+                    val runWidth = x - runStart
+
+                    if (runWidth in minRun..maxRun &&
+                        runWidth > bestWidth) {
+
+                        val center = (runStart + x) / 2f
+
+                        val yMatches =
+                            previousY < 0 ||
+                            abs(y - previousY) < 35
+
+                        val xMatches =
+                            previousCenter < 0 ||
+                            abs(center - previousCenter) < width * 0.25f
+
+                        if (yMatches && xMatches) {
+                            bestWidth = runWidth
+                            bestX = center
+                            bestY = y.toFloat()
+                        }
+                    }
+
+                    runStart = -1
                 }
             }
+        }
 
-            if (score > bestScore) {
-                bestScore = score
-                bestY = y
+        if (bestX < 0) {
+            return result(false, false, left, right)
+        }
+
+        val now = System.currentTimeMillis()
+        var shouldTap = false
+
+        if (previousCenter >= 0) {
+
+            val crossedCenter =
+                (previousCenter < targetCenter &&
+                 bestX >= targetCenter) ||
+                (previousCenter > targetCenter &&
+                 bestX <= targetCenter)
+
+            if (crossedCenter && armed &&
+                now - lastTapTime > 700) {
+
+                shouldTap = true
+                armed = false
+                lastTapTime = now
             }
         }
 
-        if (bestScore < 4 || bestY < 0) {
-            return notDetected(left, right)
+        if (abs(bestX - targetCenter) >
+            (right - left) / 2f + 20f) {
+            armed = true
         }
+
+        previousCenter = bestX
+        previousY = bestY
 
         return DetectionResult(
             detected = true,
-            aligned = true,
-            tapX = centerX.toFloat(),
-            tapY = bestY.toFloat(),
+            aligned = shouldTap,
+            tapX = targetCenter,
+            tapY = bestY,
             leftBoundary = left,
             rightBoundary = right,
-            movingCenter = centerX.toFloat()
+            movingCenter = bestX
         )
     }
 
-    private fun notDetected(
+    private fun result(
+        detected: Boolean,
+        aligned: Boolean,
         left: Int,
         right: Int
     ) = DetectionResult(
-        detected = false,
-        aligned = false,
+        detected = detected,
+        aligned = aligned,
         tapX = 0f,
         tapY = 0f,
         leftBoundary = left,
