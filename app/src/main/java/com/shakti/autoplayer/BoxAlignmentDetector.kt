@@ -19,6 +19,7 @@ object BoxAlignmentDetector {
 
     private var previousCenter = -1f
     private var previousY = -1f
+    private var previousTime = 0L
     private var lastTapTime = 0L
     private var armed = true
 
@@ -35,22 +36,43 @@ object BoxAlignmentDetector {
             Context.MODE_PRIVATE
         )
 
-        val scaleX = width.toFloat() /
-            context.resources.displayMetrics.widthPixels
+        val display = context.resources.displayMetrics
 
-        val left = (
-            prefs.getFloat("left_line", width * 0.35f) * scaleX
-        ).toInt().coerceIn(0, width - 1)
+        val scaleX = width.toFloat() / display.widthPixels
+        val scaleY = height.toFloat() / display.heightPixels
 
-        val right = (
-            prefs.getFloat("right_line", width * 0.65f) * scaleX
-        ).toInt().coerceIn(0, width - 1)
+        val leftSaved = prefs.getFloat(
+            "left_line",
+            display.widthPixels * 0.35f
+        )
+
+        val rightSaved = prefs.getFloat(
+            "right_line",
+            display.widthPixels * 0.65f
+        )
+
+        val trackSaved = prefs.getFloat(
+            "track_y",
+            display.heightPixels * 0.55f
+        )
+
+        val left = (minOf(leftSaved, rightSaved) * scaleX)
+            .toInt().coerceIn(0, width - 1)
+
+        val right = (maxOf(leftSaved, rightSaved) * scaleX)
+            .toInt().coerceIn(0, width - 1)
+
+        val trackY = (trackSaved * scaleY)
+            .toInt().coerceIn(0, height - 1)
+
+        if (right - left < 10) {
+            return notDetected(left, right)
+        }
 
         val targetCenter = (left + right) / 2f
 
-        if (right - left < 10) {
-            return result(false, false, left, right)
-        }
+        val searchTop = (trackY - 18).coerceAtLeast(0)
+        val searchBottom = (trackY + 18).coerceAtMost(height - 1)
 
         var bestX = -1f
         var bestY = -1f
@@ -59,43 +81,54 @@ object BoxAlignmentDetector {
         val minRun = 8
         val maxRun = (width * 0.35f).toInt()
 
-        for (y in (height * 0.12f).toInt() until
-            (height * 0.90f).toInt() step 2) {
+        for (y in searchTop..searchBottom step 2) {
 
             var runStart = -1
 
-            for (x in 0 until width) {
+            for (x in 0..width) {
 
-                val pixel = bitmap.getPixel(x, y)
+                var colorful = false
 
-                val r = Color.red(pixel)
-                val g = Color.green(pixel)
-                val b = Color.blue(pixel)
+                if (x < width) {
+                    val pixel = bitmap.getPixel(x, y)
 
-                val colorful =
-                    maxOf(r, g, b) > 150 &&
-                    maxOf(r, g, b) - minOf(r, g, b) > 65
+                    val r = Color.red(pixel)
+                    val g = Color.green(pixel)
+                    val b = Color.blue(pixel)
 
-                if (colorful) {
-                    if (runStart == -1) runStart = x
-                } else if (runStart != -1) {
+                    colorful =
+                        maxOf(r, g, b) > 150 &&
+                        maxOf(r, g, b) - minOf(r, g, b) > 65
+                }
+
+                if (colorful && runStart == -1) {
+                    runStart = x
+                }
+
+                if (!colorful && runStart != -1) {
 
                     val runWidth = x - runStart
 
-                    if (runWidth in minRun..maxRun &&
-                        runWidth > bestWidth) {
+                    if (runWidth in minRun..maxRun) {
 
                         val center = (runStart + x) / 2f
 
+                        val recent =
+                            System.currentTimeMillis() - previousTime < 500
+
                         val yMatches =
                             previousY < 0 ||
-                            abs(y - previousY) < 35
+                            !recent ||
+                            abs(y - previousY) < 20
 
                         val xMatches =
                             previousCenter < 0 ||
-                            abs(center - previousCenter) < width * 0.25f
+                            !recent ||
+                            abs(center - previousCenter) < width * 0.20f
 
-                        if (yMatches && xMatches) {
+                        if (yMatches && xMatches &&
+                            runWidth > bestWidth) {
+
                             bestWidth = runWidth
                             bestX = center
                             bestY = y.toFloat()
@@ -107,11 +140,16 @@ object BoxAlignmentDetector {
             }
         }
 
+        val now = System.currentTimeMillis()
+
         if (bestX < 0) {
-            return result(false, false, left, right)
+            if (now - previousTime > 500) {
+                previousCenter = -1f
+                previousY = -1f
+            }
+            return notDetected(left, right)
         }
 
-        val now = System.currentTimeMillis()
         var shouldTap = false
 
         if (previousCenter >= 0) {
@@ -138,6 +176,7 @@ object BoxAlignmentDetector {
 
         previousCenter = bestX
         previousY = bestY
+        previousTime = now
 
         return DetectionResult(
             detected = true,
@@ -150,14 +189,12 @@ object BoxAlignmentDetector {
         )
     }
 
-    private fun result(
-        detected: Boolean,
-        aligned: Boolean,
+    private fun notDetected(
         left: Int,
         right: Int
     ) = DetectionResult(
-        detected = detected,
-        aligned = aligned,
+        detected = false,
+        aligned = false,
         tapX = 0f,
         tapY = 0f,
         leftBoundary = left,
