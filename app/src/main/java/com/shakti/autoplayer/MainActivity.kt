@@ -66,7 +66,9 @@ class MainActivity : Activity() {
         setContentView(layout)
 
         accessibility.setOnClickListener {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            startActivity(
+                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            )
         }
 
         start.setOnClickListener {
@@ -74,14 +76,14 @@ class MainActivity : Activity() {
         }
 
         stop.setOnClickListener {
-            val intent = Intent(
+            val stopIntent = Intent(
                 this,
                 ScreenCaptureService::class.java
             ).apply {
                 action = ScreenCaptureService.ACTION_STOP
             }
 
-            startService(intent)
+            startService(stopIntent)
             status.text = "Status: Stopped"
         }
     }
@@ -107,13 +109,20 @@ class MainActivity : Activity() {
 
         if (requestCode == SCREEN_CAPTURE_REQUEST) {
             if (resultCode == RESULT_OK && data != null) {
+
                 val serviceIntent = Intent(
                     this,
                     ScreenCaptureService::class.java
                 ).apply {
                     action = ScreenCaptureService.ACTION_START
-                    putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode)
-                    putExtra(ScreenCaptureService.EXTRA_DATA, data)
+                    putExtra(
+                        ScreenCaptureService.EXTRA_RESULT_CODE,
+                        resultCode
+                    )
+                    putExtra(
+                        ScreenCaptureService.EXTRA_DATA,
+                        data
+                    )
                 }
 
                 if (Build.VERSION.SDK_INT >= 26) {
@@ -123,6 +132,7 @@ class MainActivity : Activity() {
                 }
 
                 status.text = "Status: Screen capture starting..."
+
             } else {
                 status.text = "Status: Permission denied"
             }
